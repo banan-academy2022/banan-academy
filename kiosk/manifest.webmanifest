@@ -3,7 +3,7 @@
   "short_name": "حضور بنان",
   "lang": "ar",
   "dir": "rtl",
-  "id": "./",
+  "id": "/banan-academy/kiosk/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
