@@ -19,7 +19,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - run: mkdir site && cp index.html 404.html .nojekyll site/
+      - run: mkdir site && cp index.html 404.html .nojekyll *.png manifest.webmanifest site/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
