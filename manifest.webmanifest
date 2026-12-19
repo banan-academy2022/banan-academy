@@ -3,7 +3,7 @@
   "short_name": "بنان",
   "lang": "ar",
   "dir": "rtl",
-  "id": "/banan-academy/",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
