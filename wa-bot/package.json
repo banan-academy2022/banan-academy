@@ -1,0 +1,12 @@
+{
+  "name": "banan-wa-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "مُرسِل واتساب أكاديمية بنان الإبداعية — يعمل على جوال الأكاديمية",
+  "main": "bot.js",
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.2.4",
+    "pino": "^9.6.0"
+  }
+}
