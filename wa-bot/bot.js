@@ -43,21 +43,9 @@ let sock = null, waState = 'starting', busy = false
 async function connect() {
   const { state, saveCreds } = await useMultiFileAuthState('./wa-auth')
   const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }))
-  sock = makeWASocket({ auth: state, version, logger: pino({ level: 'silent' }), browser: Browsers.ubuntu('Banan'), markOnlineOnConnect: false, syncFullHistory: false })
+  sock = makeWASocket({ auth: state, version, logger: pino({ level: 'silent' }), browser: Browsers.ubuntu('Chrome'), /* الربط بالرمز لا يقبل إلا اسم متصفح معروف */ qrTimeout: 170_000, markOnlineOnConnect: false, syncFullHistory: false })
+  const mine = sock
   sock.ev.on('creds.update', saveCreds)
-  if (!state.creds.registered) {
-    if (!cfg.phone) {
-      const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
-      const n = await rl.question('\nاكتب رقم واتساب الأكاديمية الدولي (مثلًا 970599123456): ')
-      rl.close(); cfg.phone = n.replace(/\D/g, ''); saveCfg()
-    }
-    await sleep(3000)
-    const code = await sock.requestPairingCode(cfg.phone)
-    console.log('\n==============================')
-    console.log('  رمز ربط واتساب:  ' + code)
-    console.log('==============================')
-    console.log('بالواتساب: الإعدادات ← الأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف بدلًا من ذلك، واكتب الرمز.\n')
-  }
   sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
     if (connection === 'open') { waState = 'connected'; log('✓ متصل بواتساب') }
     if (connection === 'close') {
@@ -69,6 +57,22 @@ async function connect() {
       waState = 'reconnecting'; log('…انقطع الاتصال، إعادة المحاولة'); setTimeout(connect, 5000)
     }
   })
+  if (!state.creds.registered) {
+    if (!cfg.phone) {
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+      const n = await rl.question('\nاكتب رقم واتساب الأكاديمية الدولي (مثلًا 970599123456): ')
+      rl.close(); cfg.phone = n.replace(/\D/g, ''); saveCfg()
+    }
+    await sleep(3000)
+    let code
+    try { code = await mine.requestPairingCode(cfg.phone) } catch (e) {
+      log('لم يعطِ واتساب رمزًا:', e.message || e, '— إعادة المحاولة بعد ٣ دقائق'); await sleep(180_000); try { mine.end(undefined) } catch {} ; return
+    }
+    console.log('\n==============================')
+    console.log('  رمز ربط واتساب:  ' + code)
+    console.log('==============================')
+    console.log('بالواتساب: الإعدادات ← الأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف بدلًا من ذلك، واكتب الرمز.\n')
+  }
 }
 
 async function tick() {
