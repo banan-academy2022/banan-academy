@@ -4,7 +4,9 @@
 import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, Browsers } from '@whiskeysockets/baileys'
 import pino from 'pino'
 import fs from 'node:fs'
-import readline from 'node:readline/promises'
+import http from 'node:http'
+import { spawn } from 'node:child_process'
+import QRCode from 'qrcode'
 import { randomUUID } from 'node:crypto'
 
 const SB = 'https://ftplbjqgbqoqajiovwbz.supabase.co'
@@ -40,39 +42,43 @@ const text = (m) => [m.name ? `مرحبًا ${m.name.split(' ')[0]}،` : null, `
 
 let sock = null, waState = 'starting', busy = false
 
+// صفحة الربط: تعمل داخل هذا الجوال وحده (127.0.0.1)، وفيها رمز QR يُصوَّر من جوال واتساب الأكاديمية
+const PORT = 8765
+let qr = null, code6 = null, opened = false, why = ''
+const PAGE = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ربط واتساب</title>
+<style>body{margin:0;padding:22px 16px;background:#eef0ee;color:#3a374b;font:18px/1.7 system-ui;text-align:center}img{width:min(92vw,420px);background:#fff;border-radius:16px;padding:10px;box-sizing:border-box}h1{font-size:23px;margin:0 0 10px}b.n{display:block;font-size:40px;letter-spacing:6px;direction:ltr}.k{background:#fff;border-radius:16px;padding:16px;margin-top:16px}</style>
+<body><h1 id="h">لحظة، يتصل بواتساب…</h1><div id="q"></div><div class="k" id="k" hidden></div><script>
+let last='';async function f(){try{const s=await(await fetch('/state')).json();const j=JSON.stringify(s);if(j!==last){last=j;h.textContent=s.on?'✓ واتساب متصل':s.qr?'صوّر هذا الرمز من جوال واتساب':'لحظة، يتصل بواتساب…';q.innerHTML=s.on||!s.qr?'':'<img alt="رمز الربط" src="'+s.qr+'">';if(!s.on&&s.why)q.insertAdjacentHTML('beforeend','<p>'+s.why+'</p>');k.hidden=!s.code;k.innerHTML=s.code?'رمز الجهاز، يُكتب في نظام بنان ← الإعدادات ← واتساب الأكاديمية<b class="n">'+s.code+'</b>':''}}catch{h.textContent='البرنامج متوقف. ارجع إلى Termux.'}setTimeout(f,1500)}
+const h=document.getElementById('h'),q=document.getElementById('q'),k=document.getElementById('k');f()</script></body></html>`
+http.createServer((req, res) => {
+  if (req.url === '/state') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify({ on: waState === 'connected', qr, code: code6, why })) }
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(PAGE)
+}).on('error', (e) => log('صفحة الربط لم تعمل:', e.message)).listen(PORT, '127.0.0.1')
+const openPage = () => { if (opened) return; opened = true; spawn('termux-open-url', [`http://127.0.0.1:${PORT}`], { stdio: 'ignore' }).on('error', () => {}) }
+
 async function connect() {
   const { state, saveCreds } = await useMultiFileAuthState('./wa-auth')
   const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }))
-  sock = makeWASocket({ auth: state, version, logger: pino({ level: 'silent' }), browser: Browsers.ubuntu('Chrome'), /* الربط بالرمز لا يقبل إلا اسم متصفح معروف */ qrTimeout: 170_000, markOnlineOnConnect: false, syncFullHistory: false })
-  const mine = sock
+  sock = makeWASocket({ auth: state, version, logger: pino({ level: 'silent' }), browser: Browsers.ubuntu('Chrome'), markOnlineOnConnect: false, syncFullHistory: false })
   sock.ev.on('creds.update', saveCreds)
-  sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-    if (connection === 'open') { waState = 'connected'; log('✓ متصل بواتساب') }
+  sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr: raw }) => {
+    if (raw) {
+      qr = await QRCode.toDataURL(raw, { margin: 2, width: 640 }).catch(() => null); why = ''
+      if (waState !== 'qr') { waState = 'qr'; log(`رمز QR جاهز. افتح في متصفح هذا الجوال:  127.0.0.1:${PORT}`) }
+      openPage()
+    }
+    if (connection === 'open') { waState = 'connected'; qr = null; why = ''; log('✓ متصل بواتساب') }
     if (connection === 'close') {
+      qr = null
       const code = lastDisconnect?.error?.output?.statusCode
       if (code === DisconnectReason.loggedOut) {
-        waState = 'logged_out'; log('✗ انفصل الجهاز من واتساب. احذف مجلد wa-auth وشغّل البرنامج من جديد للربط.')
+        waState = 'logged_out'; log('✗ انفصل الجهاز من واتساب. يبدأ الربط من جديد.')
         process.exit(2)
       }
-      waState = 'reconnecting'; log('…انقطع الاتصال، إعادة المحاولة'); setTimeout(connect, 5000)
+      waState = `reconnecting ${code ?? ''}`.trim(); why = code === DisconnectReason.restartRequired ? 'تم التصوير، يكمل الربط…' : ''
+      log(`…انقطع الاتصال (${code ?? '؟'})، إعادة المحاولة`); setTimeout(connect, code === DisconnectReason.restartRequired ? 1500 : 8000)
     }
   })
-  if (!state.creds.registered) {
-    if (!cfg.phone) {
-      const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
-      const n = await rl.question('\nاكتب رقم واتساب الأكاديمية الدولي (مثلًا 970599123456): ')
-      rl.close(); cfg.phone = n.replace(/\D/g, ''); saveCfg()
-    }
-    await sleep(3000)
-    let code
-    try { code = await mine.requestPairingCode(cfg.phone) } catch (e) {
-      log('لم يعطِ واتساب رمزًا:', e.message || e, '— إعادة المحاولة بعد ٣ دقائق'); await sleep(180_000); try { mine.end(undefined) } catch {} ; return
-    }
-    console.log('\n==============================')
-    console.log('  رمز ربط واتساب:  ' + code)
-    console.log('==============================')
-    console.log('بالواتساب: الإعدادات ← الأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف بدلًا من ذلك، واكتب الرمز.\n')
-  }
 }
 
 async function tick() {
@@ -80,6 +86,7 @@ async function tick() {
   busy = true
   try {
     const h = await rpc('wa_device_hello', { p_id: cfg.deviceId, p_info: 'Termux', p_wa: waState })
+    code6 = h.approved ? null : h.code
     if (!h.approved) { log(`بانتظار موافقة الإدارة — رمز الجهاز: ${h.code}  (يُدخل بنظام بنان ← واتساب الأكاديمية)`); return }
     if (waState !== 'connected') return
     const list = await rpc('wa_device_pull', { p_id: cfg.deviceId, p_limit: 10, p_wa: waState })
@@ -102,6 +109,8 @@ async function tick() {
 }
 
 console.log('مُرسِل واتساب — أكاديمية بنان الإبداعية')
+// ربط بدأ ولم يكتمل: نبدأ من جديد
+try { const c = JSON.parse(fs.readFileSync('./wa-auth/creds.json', 'utf8')); if (!c.account) fs.rmSync('./wa-auth', { recursive: true, force: true }) } catch { /* أول مرة */ }
 await connect()
 setInterval(tick, POLL)
 setTimeout(tick, 4000)
