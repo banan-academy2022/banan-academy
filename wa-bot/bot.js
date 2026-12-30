@@ -38,6 +38,8 @@ function intl(raw) {
   else if (p.startsWith('05')) p = (p.startsWith('059') || p.startsWith('056') ? '970' : '972') + p.slice(1)
   return /^\d{10,15}$/.test(p) ? p : null
 }
+/** أرقام 059 و056 قد تكون مسجّلة في واتساب بـ970 أو 972 */
+const twins = (to) => { const m = to.match(/^97([02])(5[69]\d{7})$/); return m ? [to, `97${m[1] === '0' ? 2 : 0}${m[2]}`] : [to] }
 const text = (m) => [m.name ? `مرحبًا ${m.name.split(' ')[0]}،` : null, `*${m.title}*`, m.body || null, '', '— أكاديمية بنان الإبداعية'].filter((x) => x !== null).join('\n')
 
 let sock = null, waState = 'starting', busy = false
@@ -94,7 +96,8 @@ async function tick() {
       const to = intl(m.phone)
       if (!to) { await rpc('wa_device_ack', { p_id: cfg.deviceId, p_msg: m.id, p_ok: false, p_err: 'رقم غير صالح' }); continue }
       try {
-        const [res] = await sock.onWhatsApp(to + '@s.whatsapp.net')
+        let res
+        for (const x of twins(to)) { [res] = (await sock.onWhatsApp(x + '@s.whatsapp.net')) ?? []; if (res?.exists) break }
         if (!res?.exists) throw new Error('الرقم ليس على واتساب')
         await sock.sendMessage(res.jid, { text: text(m) })
         await rpc('wa_device_ack', { p_id: cfg.deviceId, p_msg: m.id, p_ok: true })
@@ -113,4 +116,7 @@ console.log('مُرسِل واتساب — أكاديمية بنان الإبد�
 try { const c = JSON.parse(fs.readFileSync('./wa-auth/creds.json', 'utf8')); if (!c.account) fs.rmSync('./wa-auth', { recursive: true, force: true }) } catch { /* أول مرة */ }
 await connect()
 setInterval(tick, POLL)
+// يعيد التشغيل مرة كل ليلة، فيأخذ start.sh آخر نسخة من البرنامج
+const born = Date.now()
+setInterval(() => { if (new Date().getHours() === 3 && Date.now() - born > 7_200_000 && !busy) process.exit(0) }, 60_000)
 setTimeout(tick, 4000)
